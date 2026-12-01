@@ -7,6 +7,8 @@ on:
       - "app.py"
       - "runtime_player.py"
       - "stage_3d.py"
+      - "blender_import.py"
+      - "clip_editor.py"
       - "requirements.txt"
       - "installer.iss"
       - ".github/workflows/build.yml"
@@ -57,10 +59,10 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
 
       - name: Validate Python
-        run: python -m compileall -q app.py runtime_player.py
+        run: python -m compileall -q app.py runtime_player.py stage_3d.py blender_import.py clip_editor.py
 
       - name: Verify PySide6 and PyInstaller
-        run: python -c "import PySide6, PyInstaller; print('Build dependencies OK')"
+        run: python -c "import PySide6, PyInstaller, trimesh; print('Build dependencies OK')"
 
       - name: Build portable editor
         shell: pwsh
