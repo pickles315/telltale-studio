@@ -173,6 +173,11 @@ with open(out_manifest, "w", encoding="utf-8") as handle:
 
 
 def find_blender():
+    configured = os.environ.get("BLENDER_EXECUTABLE")
+    if configured:
+        explicit = Path(configured).expanduser()
+        if explicit.is_file():
+            return explicit
     candidates = []
     found = shutil.which("blender")
     if found:
