@@ -1,6 +1,7 @@
 import json
 import math
 import sys
+import numpy as np
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -44,6 +45,23 @@ def euler_camera_vectors(rotation):
     return rotate((0, 0, -1)), rotate((0, 1, 0))
 
 
+def interpolate_matrix_track(samples, seconds):
+    if not samples:
+        return None
+    if seconds <= float(samples[0].get("time", 0)):
+        return samples[0].get("matrix")
+    if seconds >= float(samples[-1].get("time", 0)):
+        return samples[-1].get("matrix")
+    for left, right in zip(samples, samples[1:]):
+        t0, t1 = float(left.get("time", 0)), float(right.get("time", 0))
+        if t0 <= seconds <= t1:
+            factor = (seconds-t0) / max(0.00001, t1-t0)
+            a = np.asarray(left.get("matrix"), dtype=float)
+            b = np.asarray(right.get("matrix"), dtype=float)
+            return (a + (b-a)*factor).tolist()
+    return samples[-1].get("matrix")
+
+
 def interpolate_camera(samples, seconds):
     if not samples:
         return None
@@ -71,7 +89,8 @@ class CinematicViewport(QOpenGLWidget):
         self.project_root = Path(project_root)
         self.meshes = []
         self.camera_tracks = []
-        self.lights = stage.get("lights", [])
+        self.object_tracks = {}
+        self.lights = []
         self.elapsed = 0.0
         self.duration = 0.0
         self._load_assets()
@@ -112,6 +131,10 @@ class CinematicViewport(QOpenGLWidget):
                         "samples": samples,
                         "duration": float(imported.get("duration", 0))
                     })
+            for track in imported.get("object_tracks", []):
+                if track.get("object") and track.get("samples"):
+                    self.object_tracks[track["object"]] = track["samples"]
+            self.lights.extend(imported.get("lights", []))
         self.duration = max(self.duration, 1.0)
 
     def initializeGL(self):
@@ -150,7 +173,11 @@ class CinematicViewport(QOpenGLWidget):
         self._apply_lights()
         glColor3f(0.78,0.80,0.86)
         for mesh in self.meshes:
-            self._draw_mesh(mesh)
+            samples = self.object_tracks.get(mesh["name"])
+            if samples:
+                self._draw_animated_mesh(mesh, samples)
+            else:
+                self._draw_mesh(mesh)
 
     def active_camera(self):
         if not self.camera_tracks:
@@ -161,11 +188,29 @@ class CinematicViewport(QOpenGLWidget):
         for index, light in enumerate(self.lights[:7]):
             slot = GL_LIGHT0 + index
             glEnable(slot)
-            pos = blender_to_gl(light.get("position", [4,4,6]))
+            pos = light.get("position", [4,4,6])
             color = light.get("color", [1,1,1])
             energy = max(0.0, min(1.0, float(light.get("energy", 1000))/1500.0))
             glLightfv(slot, GL_POSITION, (*pos,1.0))
             glLightfv(slot, GL_DIFFUSE, (color[0]*energy,color[1]*energy,color[2]*energy,1.0))
+
+    def _draw_animated_mesh(self, mesh, samples):
+        state = interpolate_matrix_track(samples, self.elapsed)
+        if state is None:
+            self._draw_mesh(mesh)
+            return
+        base = np.asarray(samples[0].get("matrix"), dtype=float)
+        current = np.asarray(state, dtype=float)
+        try:
+            delta = current @ np.linalg.inv(base)
+        except np.linalg.LinAlgError:
+            self._draw_mesh(mesh)
+            return
+        transformed = []
+        for vertex in mesh["vertices"]:
+            point = delta @ np.asarray([vertex[0], vertex[1], vertex[2], 1.0])
+            transformed.append([float(point[0]), float(point[1]), float(point[2])])
+        self._draw_mesh({"vertices": transformed, "faces": mesh["faces"]})
 
     def _draw_mesh(self, mesh):
         vertices, faces = mesh["vertices"], mesh["faces"]
