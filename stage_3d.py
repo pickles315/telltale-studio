@@ -13,22 +13,34 @@ from OpenGL.GLU import gluPerspective, gluLookAt
 
 
 def cube_mesh():
+    # Every face is wound counter-clockwise when viewed from outside.
+    # The old winding made back-face culling hide visible cube sides.
     v = [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]
-    faces = [(0,1,2,3),(4,7,6,5),(0,4,5,1),(3,2,6,7),(0,3,7,4),(1,5,6,2)]
+    faces = [
+        (0,3,2,1),  # -Z
+        (4,5,6,7),  # +Z
+        (0,1,5,4),  # -Y
+        (3,7,6,2),  # +Y
+        (0,4,7,3),  # -X
+        (1,2,6,5)   # +X
+    ]
     return {"vertices": v, "faces": faces}
 
 
 def plane_mesh():
-    return {"vertices":[(-5,0,-5),(5,0,-5),(5,0,5),(-5,0,5)],"faces":[(0,1,2,3)]}
+    # Counter-clockwise from above, so the top face remains visible.
+    return {"vertices":[(-5,0,-5),(-5,0,5),(5,0,5),(5,0,-5)],"faces":[(0,1,2,3)]}
 
 
 class Viewport(QOpenGLWidget):
-    def __init__(self, objects, parent=None):
+    def __init__(self, objects, project_dir=None, parent=None):
         super().__init__(parent)
         self.objects = objects
+        self.project_dir = Path(project_dir) if project_dir else None
         self.selected = 0
         self.yaw, self.pitch, self.distance = 42.0, 28.0, 12.0
         self.last_pos = None
+        self.glb_cache = {}
         self.setMinimumSize(520, 420)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -36,7 +48,10 @@ class Viewport(QOpenGLWidget):
         glClearColor(0.105, 0.115, 0.15, 1.0)
         glEnable(GL_DEPTH_TEST)
         glEnable(GL_CULL_FACE)
+        glCullFace(GL_BACK)
+        glFrontFace(GL_CCW)
         glEnable(GL_COLOR_MATERIAL)
+        glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
         glEnable(GL_LIGHTING)
         glEnable(GL_LIGHT0)
         glLightfv(GL_LIGHT0, GL_POSITION, (4.0, 8.0, 6.0, 1.0))
@@ -66,12 +81,59 @@ class Viewport(QOpenGLWidget):
             glTranslatef(*pos)
             glRotatef(rot[0],1,0,0); glRotatef(rot[1],0,1,0); glRotatef(rot[2],0,0,1)
             glScalef(*scale)
+            color = obj.get("color")
             if i == self.selected:
                 glColor3f(0.38,0.48,0.98)
+            elif color and len(color) >= 3:
+                glColor3f(float(color[0]),float(color[1]),float(color[2]))
             else:
                 glColor3f(0.68,0.72,0.82)
-            self.draw_mesh(obj.get("mesh",cube_mesh()))
+            mesh = obj.get("mesh") or self.resolve_imported_mesh(obj)
+            if mesh:
+                self.draw_mesh(mesh)
+            else:
+                self.draw_mesh(cube_mesh())
             glPopMatrix()
+
+    def resolve_imported_mesh(self, obj):
+        asset = obj.get("asset")
+        node = obj.get("node")
+        if not asset or not node or not self.project_dir:
+            return None
+        key = str(asset)
+        if key not in self.glb_cache:
+            self.glb_cache[key] = {}
+            try:
+                import trimesh
+                full_path = self.project_dir / key
+                scene = trimesh.load(str(full_path), force="scene", process=False)
+                if isinstance(scene, trimesh.Scene):
+                    for node_name in scene.graph.nodes_geometry:
+                        matrix, geometry_name = scene.graph.get(node_name)
+                        geometry = scene.geometry.get(geometry_name)
+                        if geometry is None or not hasattr(geometry, "vertices") or not hasattr(geometry, "faces"):
+                            continue
+                        mesh = geometry.copy()
+                        mesh.apply_transform(matrix)
+                        color = None
+                        try:
+                            material = getattr(mesh.visual, "material", None)
+                            factor = getattr(material, "baseColorFactor", None)
+                            if factor is not None:
+                                color = [max(0.0,min(1.0,float(v)/255.0)) for v in factor[:3]]
+                        except Exception:
+                            pass
+                        self.glb_cache[key][str(node_name)] = {
+                            "vertices": mesh.vertices.tolist(),
+                            "faces": mesh.faces.tolist(),
+                            "color": color
+                        }
+            except Exception as exc:
+                self.glb_cache[key]["__error__"] = {"error": str(exc)}
+        result = self.glb_cache[key].get(str(node))
+        if result and result.get("color") and not obj.get("color"):
+            obj["color"] = result["color"]
+        return result
 
     def draw_grid(self):
         glDisable(GL_LIGHTING)
@@ -94,11 +156,16 @@ class Viewport(QOpenGLWidget):
             if len(face) < 3: continue
             for j in range(1,len(face)-1):
                 tri = (face[0],face[j],face[j+1])
-                a,b,c = [vertices[k] for k in tri]
+                try:
+                    a,b,c = [vertices[k] for k in tri]
+                except (IndexError, TypeError):
+                    continue
                 ux,uy,uz = b[0]-a[0],b[1]-a[1],b[2]-a[2]
                 vx,vy,vz = c[0]-a[0],c[1]-a[1],c[2]-a[2]
                 nx,ny,nz = uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
-                glNormal3f(nx,ny,nz)
+                length = (nx*nx+ny*ny+nz*nz) ** 0.5
+                if length > 0:
+                    glNormal3f(nx/length,ny/length,nz/length)
                 glVertex3f(*a); glVertex3f(*b); glVertex3f(*c)
         glEnd()
 
@@ -118,7 +185,7 @@ class Viewport(QOpenGLWidget):
         self.last_pos = None
 
     def wheelEvent(self, event):
-        self.distance = max(2.5, min(80, self.distance - event.angleDelta().y()/120*0.9))
+        self.distance = max(2.5, min(250, self.distance - event.angleDelta().y()/120*0.9))
         self.update()
 
 
@@ -126,24 +193,28 @@ class Stage3DEditor(QDialog):
     def __init__(self, story, parent=None):
         super().__init__(parent)
         self.story = story
-        stage = story.setdefault("stage3d", {"objects":[]})
-        self.objects = stage.setdefault("objects", [])
+        self.stage = story.setdefault("stage3d", {})
+        self.objects = self.stage.setdefault("objects", [])
+        self.project_dir = getattr(parent, "project_dir", None)
         if not self.objects:
             self.objects.append({"name":"Cube","mesh":cube_mesh(),"position":[0,1,0],"rotation":[0,0,0],"scale":[1,1,1]})
             self.objects.append({"name":"Ground","mesh":plane_mesh(),"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]})
         self.setWindowTitle("Telltale Studio — 3D Stage")
-        self.resize(1100,700)
+        self.resize(1160,720)
         root = QVBoxLayout(self)
         bar = QHBoxLayout()
         bar.addWidget(QLabel("3D STAGE"))
         add_cube = QPushButton("+ Cube"); add_cube.clicked.connect(self.add_cube)
         add_plane = QPushButton("+ Plane"); add_plane.clicked.connect(self.add_plane)
         import_obj = QPushButton("Import OBJ"); import_obj.clicked.connect(self.import_obj)
-        bar.addStretch(); bar.addWidget(add_cube); bar.addWidget(add_plane); bar.addWidget(import_obj)
+        import_blend = QPushButton("Import Blender .blend"); import_blend.clicked.connect(self.import_blend)
+        clips = QPushButton("Open Clip Editor"); clips.clicked.connect(self.open_clip_editor)
+        bar.addStretch()
+        for button in (add_cube,add_plane,import_obj,import_blend,clips): bar.addWidget(button)
         root.addLayout(bar)
         split = QSplitter()
         root.addWidget(split,1)
-        self.viewport = Viewport(self.objects)
+        self.viewport = Viewport(self.objects, self.project_dir)
         split.addWidget(self.viewport)
         side = QWidget(); side_l = QVBoxLayout(side)
         side_l.addWidget(QLabel("OBJECTS"))
@@ -159,8 +230,8 @@ class Stage3DEditor(QDialog):
                 form.addRow(f"{key.title()} {label}",spin)
                 self.fields[(key,axis)] = spin
         side_l.addWidget(box)
-        side_l.addWidget(QLabel("Drag with left mouse to orbit. Scroll to zoom."))
-        split.addWidget(side); split.setSizes([820,260])
+        side_l.addWidget(QLabel("Drag to orbit. Scroll to zoom. Imported Blender meshes are previewed here; camera and action animation data is kept on the timeline."))
+        split.addWidget(side); split.setSizes([860,300])
         self.refresh_list()
         self.setStyleSheet("QDialog,QWidget{background:#191c27;color:#eef0f8} QListWidget,QDoubleSpinBox{background:#252a39;border:1px solid #41485d;padding:5px} QPushButton{background:#555bd6;border:0;border-radius:5px;padding:8px 12px} QGroupBox{border:1px solid #41485d;margin-top:8px;padding:8px}")
 
@@ -170,6 +241,7 @@ class Stage3DEditor(QDialog):
         if self.objects: self.list.setCurrentRow(max(0,min(selected,len(self.objects)-1)))
         self.list.blockSignals(False)
         self.select_object(self.list.currentRow())
+        self.viewport.update()
 
     def select_object(self, row):
         if row < 0 or row >= len(self.objects): return
@@ -198,7 +270,44 @@ class Stage3DEditor(QDialog):
     def remove_object(self):
         row=self.list.currentRow()
         if 0 <= row < len(self.objects):
-            self.objects.pop(row); self.refresh_list(max(0,row-1)); self.viewport.update()
+            self.objects.pop(row); self.refresh_list(max(0,row-1))
+
+    def ensure_project_folder(self):
+        if not self.project_dir:
+            parent = self.parent()
+            if parent and hasattr(parent, "save_as") and parent.save_as():
+                self.project_dir = getattr(parent, "project_dir", None)
+                self.viewport.project_dir = Path(self.project_dir) if self.project_dir else None
+        if not self.project_dir:
+            QMessageBox.information(self,"Save project first","Save your Telltale Studio project before importing a Blender scene. Imported assets are stored inside the project folder.")
+            return False
+        return True
+
+    def import_blend(self):
+        path,_=QFileDialog.getOpenFileName(self,"Import Blender scene","","Blender project (*.blend)")
+        if not path: return
+        if not self.ensure_project_folder(): return
+        try:
+            from blender_import import import_blend_file
+            result = import_blend_file(path, self.project_dir)
+            self.objects.extend(result.get("objects", []))
+            self.stage.setdefault("imports", []).append({
+                key: result[key] for key in ("name","source","glb","manifest","duration","fps","cameras","lights","animations","audio")
+            })
+            self.stage.setdefault("timeline", []).extend(result.get("timeline", []))
+            self.refresh_list(len(self.objects)-1)
+            if self.parent() and hasattr(self.parent(),"save_project"):
+                self.parent().save_project()
+            cameras=len(result.get("cameras",[]))
+            anims=len(result.get("animations",[]))
+            lights=len(result.get("lights",[]))
+            audio=sum(1 for clip in result.get("audio",[]) if clip.get("asset"))
+            QMessageBox.information(
+                self,"Blender scene imported",
+                f"Imported: {result['name']}\n\n3D asset: scene.glb\nCameras: {cameras}\nAnimation tracks: {anims}\nLights: {lights}\nAudio clips copied: {audio}\n\nThe GLB keeps supported mesh, material, camera, light and animation data. The Clip Editor contains the extracted timeline tracks."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self,"Blender import failed",str(exc))
 
     def import_obj(self):
         path,_=QFileDialog.getOpenFileName(self,"Import 3D model","","Wavefront OBJ (*.obj)")
@@ -223,8 +332,14 @@ class Stage3DEditor(QDialog):
         except Exception as exc:
             QMessageBox.critical(self,"Model import failed",str(exc))
 
+    def open_clip_editor(self):
+        if not self.ensure_project_folder(): return
+        from clip_editor import ClipEditor
+        ClipEditor(self.story, self.project_dir, self).exec()
+
     def closeEvent(self,event):
-        self.story["stage3d"]={"objects":self.objects}
+        stage = self.story.setdefault("stage3d", {})
+        stage["objects"] = self.objects
         parent=self.parent()
         if parent and hasattr(parent,"save_project") and getattr(parent,"project_dir",None):
             parent.save_project()
