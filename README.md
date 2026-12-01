@@ -24,7 +24,7 @@ Use **Open Clip Editor** from the main window or the 3D Stage. It displays impor
 
 ## Current 3D/runtime scope
 
-The 3D Stage currently previews imported mesh geometry and stores Blender camera, animation and lighting data in the project. The standalone story-player is still the original branching-dialogue runtime: its EXE export bundles project assets, but does not yet render animated 3D scenes or play the cinematic timeline. A full 3D playback runtime is a separate next milestone.
+The standalone story-player now has a real-time 3D cinematic window. It loads imported GLB meshes, follows sampled Blender camera movement, plays sampled mesh transform animation, applies imported lights, and starts copied audio clips at their timeline positions. In the story game, use **Play Cinematic** to open and play the imported sequence. This is an early renderer: advanced Blender materials, shader nodes, constraints, physics, particles, and every glTF animation feature are not yet reproduced exactly.
 
 ## Run from source
 
