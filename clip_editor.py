@@ -75,6 +75,12 @@ class TimelineCanvas(QWidget):
             painter.drawRoundedRect(x, y + 5, w, 26, 5, 5)
             painter.setPen(QColor("#ffffff"))
             painter.drawText(x + 6, y + 23, (clip.get("name", "Clip") or "Clip")[:max(2, w // 8)])
+            if clip.get("type") == "Camera":
+                painter.setPen(QPen(QColor("#ffffff"), 1))
+                for keyframe in clip.get("keyframes", []):
+                    key_time = float(keyframe.get("time", 0.0))
+                    marker_x = int(self.left + (start + key_time) * self.scale)
+                    painter.drawLine(marker_x, y + 2, marker_x, y + 34)
 
     def mousePressEvent(self, event):
         row = int((event.position().y() - 34) // self.row_height)
@@ -151,7 +157,8 @@ class ClipEditor(QDialog):
             row = self.table.rowCount()
             self.table.insertRow(row)
             values = [
-                str(clip.get("type", "Clip")), str(clip.get("name", "Untitled")),
+                str(clip.get("type", "Clip")),
+                (str(clip.get("name", "Untitled")) + (f' — {len(clip.get("keyframes", []))} camera samples' if clip.get("type") == "Camera" and clip.get("keyframes") else "")),
                 f'{float(clip.get("start", 0)):.3f}',
                 f'{float(clip.get("duration", 0)):.3f}',
                 str(clip.get("asset") or clip.get("source") or "")
