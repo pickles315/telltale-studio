@@ -216,6 +216,14 @@ class ClipEditor(QDialog):
         except Exception as exc:
             QMessageBox.critical(self, "Audio import failed", str(exc))
 
+    def closeEvent(self, event):
+        parent = self.parent()
+        while parent and not hasattr(parent, "save_project"):
+            parent = parent.parent() if hasattr(parent, "parent") else None
+        if parent and getattr(parent, "project_dir", None):
+            parent.save_project()
+        super().closeEvent(event)
+
     def play_selected(self):
         row = self.table.currentRow()
         if row < 0 or row >= len(self.clips):
