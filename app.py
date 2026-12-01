@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from stage_3d import Stage3DEditor
+from clip_editor import ClipEditor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
     QListWidgetItem, QLabel, QLineEdit, QTextEdit, QPushButton, QMessageBox,
@@ -108,6 +109,9 @@ class Editor(QMainWindow):
         stage_action = QAction("Open 3D Stage", self)
         stage_action.triggered.connect(self.open_3d_stage)
         self.menuBar().addAction(stage_action)
+        timeline_action = QAction("Open Clip Editor", self)
+        timeline_action.triggered.connect(self.open_clip_editor)
+        self.menuBar().addAction(timeline_action)
         build_menu = self.menuBar().addMenu("Build")
         export_action = QAction("Export Windows Game (.exe)", self)
         export_action.triggered.connect(self.export_game)
@@ -192,6 +196,12 @@ class Editor(QMainWindow):
     def open_3d_stage(self):
         Stage3DEditor(self.story, self).exec()
         self.statusBar().showMessage("3D stage updated.", 4000)
+
+    def open_clip_editor(self):
+        if not self.project_dir and not self.save_as():
+            return
+        ClipEditor(self.story, self.project_dir, self).exec()
+        self.save_project()
 
     def set_story_title(self, value):
         self.story["title"] = value
@@ -377,6 +387,10 @@ class Editor(QMainWindow):
                 command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
                            "--windowed", "--name", name, "--add-data",
                            f"story.json{os.pathsep}.", "runtime_player.py"]
+                assets_dir = Path(self.project_dir) / "assets"
+                if assets_dir.is_dir():
+                    shutil.copytree(assets_dir, temp_path / "assets")
+                    command.extend(["--add-data", f"assets{os.pathsep}assets"])
                 result = subprocess.run(command, cwd=temp, capture_output=True, text=True)
                 built = temp_path / "dist" / (name + ".exe")
                 if result.returncode != 0 or not built.exists():
