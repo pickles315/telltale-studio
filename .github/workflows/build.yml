@@ -6,6 +6,7 @@ on:
     paths:
       - "app.py"
       - "runtime_player.py"
+      - "stage_3d.py"
       - "requirements.txt"
       - "installer.iss"
       - ".github/workflows/build.yml"
