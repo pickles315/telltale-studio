@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
+from stage_3d import Stage3DEditor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
     QListWidgetItem, QLabel, QLineEdit, QTextEdit, QPushButton, QMessageBox,
@@ -104,6 +105,9 @@ class Editor(QMainWindow):
             action = QAction(label, self)
             action.triggered.connect(slot)
             file_menu.addAction(action)
+        stage_action = QAction("Open 3D Stage", self)
+        stage_action.triggered.connect(self.open_3d_stage)
+        self.menuBar().addAction(stage_action)
         build_menu = self.menuBar().addMenu("Build")
         export_action = QAction("Export Windows Game (.exe)", self)
         export_action.triggered.connect(self.export_game)
@@ -184,6 +188,10 @@ class Editor(QMainWindow):
             QGroupBox { border: 1px solid #41475e; border-radius: 7px; margin-top: 10px; padding: 9px; }
             QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }
         """)
+
+    def open_3d_stage(self):
+        Stage3DEditor(self.story, self).exec()
+        self.statusBar().showMessage("3D stage updated.", 4000)
 
     def set_story_title(self, value):
         self.story["title"] = value
