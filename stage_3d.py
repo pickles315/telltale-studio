@@ -292,7 +292,7 @@ class Stage3DEditor(QDialog):
             result = import_blend_file(path, self.project_dir)
             self.objects.extend(result.get("objects", []))
             self.stage.setdefault("imports", []).append({
-                key: result[key] for key in ("name","source","glb","manifest","duration","fps","cameras","lights","animations","audio")
+                key: result[key] for key in ("name","source","glb","manifest","duration","fps","cameras","lights","animations","object_tracks","audio")
             })
             self.stage.setdefault("timeline", []).extend(result.get("timeline", []))
             self.refresh_list(len(self.objects)-1)
