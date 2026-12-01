@@ -75,7 +75,7 @@ class TimelineCanvas(QWidget):
             painter.drawRoundedRect(x, y + 5, w, 26, 5, 5)
             painter.setPen(QColor("#ffffff"))
             painter.drawText(x + 6, y + 23, (clip.get("name", "Clip") or "Clip")[:max(2, w // 8)])
-            if clip.get("type") == "Camera":
+            if clip.get("type") in ("Camera", "Animation"):
                 painter.setPen(QPen(QColor("#ffffff"), 1))
                 for keyframe in clip.get("keyframes", []):
                     key_time = float(keyframe.get("time", 0.0))
