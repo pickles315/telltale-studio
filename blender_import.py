@@ -127,6 +127,26 @@ if editor:
             "muted": bool(getattr(strip, "mute", False))
         })
 
+# Sample evaluated world transforms for animated meshes so the lightweight runtime can play them.
+object_tracks = []
+animated_scene = any(getattr(obj, "animation_data", None) for obj in scene.objects)
+if animated_scene:
+    frames = list(range(frame_start, frame_end + 1, sample_step))
+    if frames[-1] != frame_end:
+        frames.append(frame_end)
+    mesh_objects = [obj for obj in scene.objects if obj.type == "MESH"]
+    for obj in mesh_objects:
+        samples = []
+        for frame in frames:
+            scene.frame_set(frame)
+            matrix = obj.matrix_world
+            samples.append({
+                "frame": frame,
+                "time": (frame - frame_start) / fps,
+                "matrix": [[float(matrix[row][col]) for col in range(4)] for row in range(4)]
+            })
+        object_tracks.append({"object": obj.name, "samples": samples})
+
 camera_names = [cam.name for cam in scene.objects if cam.type == "CAMERA"]
 manifest = {
     "source_blend": bpy.data.filepath,
@@ -141,7 +161,8 @@ manifest = {
     "animations": animations,
     "audio": audio,
     "objects": objects,
-    "geometry_nodes": []
+    "geometry_nodes": [],
+    "object_tracks": object_tracks
 }
 # Export geometry node names so the editor can create one selectable entry per mesh instance.
 try:
@@ -283,6 +304,16 @@ def import_blend_file(blend_path, project_dir):
             "source": relative_glb,
             "keyframes": camera.get("samples", [])
         })
+    for track in manifest.get("object_tracks", []):
+        timeline.append({
+            "type": "Animation",
+            "name": track.get("object", "Object") + " Motion",
+            "object": track.get("object", ""),
+            "start": 0.0,
+            "duration": duration,
+            "source": relative_glb,
+            "keyframes": track.get("samples", [])
+        })
     for animation in manifest.get("animations", []):
         timeline.append({
             "type": "Animation",
@@ -322,6 +353,7 @@ def import_blend_file(blend_path, project_dir):
         "cameras": manifest.get("cameras", []),
         "lights": manifest.get("lights", []),
         "animations": manifest.get("animations", []),
+        "object_tracks": manifest.get("object_tracks", []),
         "audio": manifest.get("audio", []),
         "objects": objects,
         "timeline": timeline
