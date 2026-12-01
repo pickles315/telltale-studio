@@ -1,0 +1,83 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app.py"
+      - "runtime_player.py"
+      - "requirements.txt"
+      - "installer.iss"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: telltale-studio-release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Calculate next version
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $latest = gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>$null
+          if (-not $latest -or $latest -eq "null") {
+            $version = "0.1.0"
+          } else {
+            $clean = $latest.TrimStart("v")
+            $parts = $clean.Split(".")
+            if ($parts.Count -ne 3) { throw "Latest release tag is not semantic version: $latest" }
+            $patch = [int]$parts[2] + 1
+            $version = "$($parts[0]).$($parts[1]).$patch"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Building version $version"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: Validate Python
+        run: python -m compileall -q app.py runtime_player.py
+
+      - name: Verify PySide6 and PyInstaller
+        run: python -c "import PySide6, PyInstaller; print('Build dependencies OK')"
+
+      - name: Build portable editor
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TelltaleStudio --add-data "runtime_player.py;." app.py
+          if (!(Test-Path "dist/TelltaleStudio.exe")) { throw "Portable editor EXE was not created." }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler was not found." }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" installer.iss
+          if (!(Test-Path "dist/Telltale-Studio-Setup-${{ steps.version.outputs.version }}.exe")) { throw "Setup installer was not created." }
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" "dist/TelltaleStudio.exe#Telltale Studio Portable.exe" "dist/Telltale-Studio-Setup-${{ steps.version.outputs.version }}.exe#Telltale Studio Setup.exe" --title "Telltale Studio v${{ steps.version.outputs.version }}" --notes "Automated Windows build of Telltale Studio."
